@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Pencil, Plus, Trash2, X } from 'lucide-react';
 import { ApiError, apiFetch } from '@/lib/api';
 import { cn, formatDate } from '@/lib/utils';
-import type { BlogProfile } from '@/lib/types';
+import type { BlogProfile, BlogSkin } from '@/lib/types';
 
 const BASE = '/admin/blog/profiles';
 const inputClass = 'w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-zz-400';
@@ -16,10 +16,12 @@ interface Draft {
   note: string;
   expectedIp: string;
   vpnLocation: string;
+  /** 0 이면 "서버가 골라 줌" */
+  skin: number;
   active: boolean;
 }
 
-const EMPTY: Draft = { name: '', userAgent: '', note: '', expectedIp: '', vpnLocation: '', active: true };
+const EMPTY: Draft = { name: '', userAgent: '', note: '', expectedIp: '', vpnLocation: '', skin: 0, active: true };
 
 const toDraft = (item: BlogProfile): Draft => ({
   name: item.name,
@@ -27,6 +29,7 @@ const toDraft = (item: BlogProfile): Draft => ({
   note: item.note,
   expectedIp: item.expectedIp,
   vpnLocation: item.vpnLocation,
+  skin: item.skin,
   active: item.active,
 });
 
@@ -41,7 +44,12 @@ const message = (err: unknown, fallback: string) => (err instanceof ApiError ? e
  * ⚠️ **프록시 칸은 화면에 없다.** DB·API 에는 그대로 있다. VPN 프로그램을 쓰는 지금 구조에선
  * 쓸 일이 없고 "IP 적는 칸" 으로 오해하기 쉬워서 뺐다.
  */
-export function BlogProfileAdmin({ items }: { items: BlogProfile[] }) {
+export function BlogProfileAdmin({ items, skins }: { items: BlogProfile[]; skins: BlogSkin[] }) {
+  // 같은 양식을 쓰는 블로그가 둘 이상이면 표에서 알린다. 같은 날 같은 지역 글이
+  // 두 블로그에 같은 모양으로 올라가는 게 제일 티가 난다
+  const skinUse = new Map<number, number>();
+  for (const item of items) skinUse.set(item.skin, (skinUse.get(item.skin) ?? 0) + 1);
+  const skinName = (no: number) => skins.find((s) => s.no === no)?.name ?? `양식 ${no}`;
   const router = useRouter();
   const [editing, setEditing] = useState<BlogProfile | 'new' | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
@@ -203,6 +211,7 @@ export function BlogProfileAdmin({ items }: { items: BlogProfile[] }) {
                 </th>
                 <th className="px-2 py-2">프로필</th>
                 <th className="px-2 py-2">아이디</th>
+                <th className="px-2 py-2">양식</th>
                 <th className="px-2 py-2">VPN 위치</th>
                 <th className="px-2 py-2">메모</th>
                 <th className="w-24 px-2 py-2">상태</th>
@@ -220,7 +229,7 @@ export function BlogProfileAdmin({ items }: { items: BlogProfile[] }) {
                   <Fragment key={item.id}>
                     {newGroup && (
                       <tr className="border-b border-gray-100 bg-gray-50">
-                        <td colSpan={8} className="px-5 py-1.5 text-xs font-semibold text-gray-500">
+                        <td colSpan={9} className="px-5 py-1.5 text-xs font-semibold text-gray-500">
                           {item.expectedIp ? (
                             <span className="font-mono">{item.expectedIp}</span>
                           ) : (
@@ -265,6 +274,14 @@ export function BlogProfileAdmin({ items }: { items: BlogProfile[] }) {
                           </>
                         ) : (
                           <span className="text-xs text-gray-300">아이디 없음</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-2 text-xs text-gray-500">
+                        {skinName(item.skin)}
+                        {(skinUse.get(item.skin) ?? 0) > 1 && (
+                          <span className="ml-1 text-amber-600" title="같은 양식을 쓰는 블로그가 또 있습니다">
+                            ×{skinUse.get(item.skin)}
+                          </span>
                         )}
                       </td>
                       <td className="px-2 py-2 text-xs text-gray-500">{item.vpnLocation || '-'}</td>
@@ -326,6 +343,7 @@ export function BlogProfileAdmin({ items }: { items: BlogProfile[] }) {
       {editing !== null && (
         <EditModal
           profile={editing === 'new' ? null : editing}
+          skins={skins}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -341,10 +359,12 @@ export function BlogProfileAdmin({ items }: { items: BlogProfile[] }) {
 
 function EditModal({
   profile,
+  skins,
   onClose,
   onSaved,
 }: {
   profile: BlogProfile | null;
+  skins: BlogSkin[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -368,6 +388,7 @@ function EditModal({
           note: draft.note.trim(),
           expectedIp: draft.expectedIp.trim(),
           vpnLocation: draft.vpnLocation.trim(),
+          skin: draft.skin,
           active: draft.active,
         }),
       });
@@ -422,6 +443,22 @@ function EditModal({
               placeholder="비워 두면 첫 작업 때 기록됩니다"
               className={`mt-1 font-mono ${inputClass}`}
             />
+          </label>
+          <label className="block text-xs font-semibold text-gray-500">
+            양식
+            <span className="font-normal text-gray-400"> — 그림·글 모양입니다</span>
+            <select
+              value={draft.skin}
+              onChange={(event) => setDraft({ ...draft, skin: Number(event.target.value) })}
+              className={`mt-1 ${inputClass}`}
+            >
+              <option value={0}>안 쓰인 것으로 골라 주세요</option>
+              {skins.map((skin) => (
+                <option key={skin.no} value={skin.no}>
+                  {skin.no}. {skin.name} — {skin.note}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="block text-xs font-semibold text-gray-500">
             VPN 위치 이름

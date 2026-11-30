@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { badRequest, HttpError, notFound, parse } from '../lib/http.js';
 import { requireAdmin } from '../lib/auth.js';
+import { BLOG_SKINS } from '../lib/blog/skins.js';
 import * as profiles from '../repositories/blogProfiles.js';
 import * as drafts from '../repositories/blogDrafts.js';
 import { getSheet } from '../repositories/sise.js';
@@ -37,6 +38,8 @@ const profileBase = {
     .regex(/^$|^[0-9a-fA-F.:]+$/, 'IP 주소만 넣어주세요.')
     .default(''),
   vpnLocation: z.string().trim().max(100).default(''),
+  /** 양식 번호. 0 이면 가장 적게 쓰인 것을 서버가 골라 넣는다 */
+  skin: z.coerce.number().int().min(0).max(99).default(0),
   active: z.boolean().default(true),
 };
 
@@ -119,7 +122,11 @@ export default async function blogRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.get('/admin/blog/profiles', async () => ({ items: await profiles.listProfiles() }));
+  // 양식 목록도 같이 준다 — 화면에 또 적어 두면 작업기와 어긋난다
+  app.get('/admin/blog/profiles', async () => ({
+    items: await profiles.listProfiles(),
+    skins: BLOG_SKINS,
+  }));
 
   app.post('/admin/blog/profiles', async (request, reply) => {
     const input = parse(createSchema, request.body);

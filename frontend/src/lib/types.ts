@@ -396,6 +396,16 @@ export interface PlanList {
 /* ── 블로그 작업 프로필 (IP ↔ 크롬 프로필 한 쌍) ──
  * 작업기(py)만 쓰는 `RunnerProfile` 은 비밀번호가 들어 있어 프론트에 두지 않는다.
  */
+/**
+ * 블로그 **양식** 하나 (`backend/src/lib/blog/skins.ts`).
+ * 진짜 생김새는 작업기(`py/blog_writer/skins.py`)에 있고 여기엔 번호·이름뿐이다.
+ */
+export interface BlogSkin {
+  no: number;
+  name: string;
+  note: string;
+}
+
 export interface BlogProfile {
   id: number;
   /** 크롬 프로필 폴더 이름이자 `nwork` 계정과 묶는 키 */
@@ -410,6 +420,11 @@ export interface BlogProfile {
   expectedIp: string;
   /** VPN 에서 고를 위치 이름 (자동 전환에 쓴다) */
   vpnLocation: string;
+  /**
+   * 이 블로그가 쓰는 **양식 번호** (`backend/src/lib/blog/skins.ts`).
+   * 작업기가 그림과 글을 이 모양으로 만든다. 블로그마다 달라야 여럿이 똑같아 보이지 않는다.
+   */
+  skin: number;
   active: boolean;
   /** 지우기로 표시해 둔 것. 작업기가 PC 의 폴더를 지운 뒤 행을 없앤다 */
   pendingDelete: boolean;

@@ -405,6 +405,21 @@ const steps = [
     ],
   },
   {
+    name: 'blog_profiles.skin — 블로그마다 다른 양식',
+    check: (c) => hasColumn(c, 'blog_profiles', 'skin'),
+    sql: [
+      `ALTER TABLE blog_profiles
+         ADD COLUMN skin TINYINT UNSIGNED NOT NULL DEFAULT 1
+         COMMENT '작업기가 쓸 양식 번호 (py/blog_writer/skins.py). 한 번 정하면 바꾸지 않는다'`,
+      // 이미 있는 프로필은 전부 1번이 된다. 그대로 두면 다 똑같아 보이므로
+      // **이름 순서대로 1~10 을 돌려 준다.** 번호를 바꾸는 건 이번 한 번뿐이다
+      `UPDATE blog_profiles p
+         JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY name) AS seq FROM blog_profiles) r
+           ON r.id = p.id
+          SET p.skin = (r.seq - 1) % 10 + 1`,
+    ],
+  },
+  {
     name: 'blog_drafts — 블로그 원고 작업 대기열',
     check: (c) => hasTable(c, 'blog_drafts'),
     sql: [`CREATE TABLE blog_drafts (

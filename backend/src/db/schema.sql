@@ -560,6 +560,9 @@ CREATE TABLE blog_profiles (
   expected_ip  VARCHAR(45)  NOT NULL DEFAULT '',
   -- VPN 에서 고를 위치 이름 (자동 전환에 쓴다)
   vpn_location VARCHAR(100) NOT NULL DEFAULT '',
+  -- 이 블로그가 쓸 양식 번호. 작업기의 skins.py 가 그림과 글 모양을 여기 맞춰 만든다.
+  -- 블로그마다 달라야 열다섯 개가 다 똑같아 보이지 않는다. 한 번 정하면 바꾸지 않는다
+  skin        TINYINT UNSIGNED NOT NULL DEFAULT 1,
   -- 지금 이 프로필에서 쓸 아이디 하나 (nwork.n_idx). 주기적으로 돌려 가며 쓴다
   current_account_id INT UNSIGNED NULL,
   active      TINYINT(1)   NOT NULL DEFAULT 1,

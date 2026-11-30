@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { apiGet } from '@/lib/api.server';
 import { getCurrentUser } from '@/lib/data';
-import type { BlogProfile } from '@/lib/types';
+import type { BlogProfile, BlogSkin } from '@/lib/types';
 import { BlogProfileAdmin } from '@/components/admin/BlogProfileAdmin';
 import { BlogDraftAdmin } from '@/components/admin/BlogDraftAdmin';
 import type { ComponentProps } from 'react';
@@ -16,7 +16,7 @@ export default async function AdminBlogPage({ searchParams }: {
   if (!me) redirect('/login?next=/admin/blog');
   if (me.role !== '운영진') redirect('/');
 
-  const { items } = await apiGet<{ items: BlogProfile[] }>('/admin/blog/profiles');
+  const { items, skins } = await apiGet<{ items: BlogProfile[]; skins: BlogSkin[] }>('/admin/blog/profiles');
   const showDrafts = (await searchParams).tab === 'drafts';
   const tabs = (
     <nav aria-label="블로그 관리" className="flex gap-4 text-sm font-semibold text-zz-600">
@@ -47,7 +47,7 @@ export default async function AdminBlogPage({ searchParams }: {
           화면에서 프로필 이름을 적어 여기에 붙입니다.
         </p>
       </div>
-      <BlogProfileAdmin items={items} />
+      <BlogProfileAdmin items={items} skins={skins} />
     </div>
   );
 }

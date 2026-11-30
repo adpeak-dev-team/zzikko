@@ -391,6 +391,11 @@ export interface BlogProfile {
   expectedIp: string;
   /** VPN 에서 고를 위치 이름 (자동 전환에 쓴다) */
   vpnLocation: string;
+  /**
+   * 이 블로그가 쓰는 **양식 번호** (`lib/blog/skins.ts`).
+   * 작업기가 그림과 글을 이 모양으로 만든다. 블로그마다 달라야 여럿이 똑같아 보이지 않는다.
+   */
+  skin: number;
   active: boolean;
   /** 지우기로 표시해 둔 것. 작업기가 PC 의 폴더를 지운 뒤 행을 없앤다 */
   pendingDelete: boolean;
@@ -428,5 +433,7 @@ export interface RunnerProfile {
   userAgent: string;
   expectedIp: string;
   vpnLocation: string;
+  /** 작업기가 쓸 양식 번호 (`lib/blog/skins.ts`) */
+  skin: number;
   accounts: RunnerAccount[];
 }

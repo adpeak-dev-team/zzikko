@@ -2,6 +2,7 @@ import type { RowDataPacket } from 'mysql2';
 import { execute, query, queryOne } from '../db/pool.js';
 import type { BlogProfile, BlogProfileAccount, RunnerAccount, RunnerProfile } from '../types.js';
 import { pickUserAgent } from '../lib/blog/userAgents.js';
+import { DEFAULT_SKIN, pickSkin } from '../lib/blog/skins.js';
 
 /**
  * 블로그 작업 프로필 — **IP(프록시) 하나와 크롬 프로필 하나가 한 쌍**이다.
@@ -23,6 +24,7 @@ interface ProfileRow extends RowDataPacket {
   note: string;
   expected_ip: string;
   vpn_location: string;
+  skin: number;
   active: number;
   pending_delete: number;
   last_ok_at: string | null;
@@ -41,6 +43,7 @@ const toProfile = (row: ProfileRow, accounts: BlogProfileAccount[]): BlogProfile
   note: row.note,
   expectedIp: row.expected_ip,
   vpnLocation: row.vpn_location,
+  skin: row.skin,
   active: Boolean(row.active),
   pendingDelete: Boolean(row.pending_delete),
   lastOkAt: row.last_ok_at,
@@ -95,16 +98,21 @@ export interface ProfileInput {
   note: string;
   expectedIp: string;
   vpnLocation: string;
+  /** 양식 번호. 0 이면 가장 적게 쓰인 것을 골라 넣는다 */
+  skin: number;
   active: boolean;
 }
 
 export async function createProfile(input: ProfileInput): Promise<number> {
   // 안 적었으면 돌려 쓰는 목록에서 하나 골라 넣는다
   const userAgent = input.userAgent || (await nextUserAgent());
+  // 양식도 마찬가지다 — 안 고르면 가장 적게 쓰인 것을 넣는다
+  const skin = input.skin || (await nextSkin());
+  // ⚠️ 칸 수와 ? 수를 반드시 맞출 것. mysql2 는 값이 남아도 조용히 버린다
   const { insertId } = await execute(
     `INSERT INTO blog_profiles
-       (name, proxy_host, proxy_port, proxy_user, proxy_pass, user_agent, note, expected_ip, vpn_location, active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (name, proxy_host, proxy_port, proxy_user, proxy_pass, user_agent, note, expected_ip, vpn_location, skin, active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.name,
       input.proxyHost,
@@ -115,6 +123,7 @@ export async function createProfile(input: ProfileInput): Promise<number> {
       input.note,
       input.expectedIp,
       input.vpnLocation,
+      skin,
       input.active ? 1 : 0,
     ],
   );
@@ -131,7 +140,7 @@ export async function updateProfile(id: number, oldName: string, input: ProfileI
   await execute(
     `UPDATE blog_profiles
         SET name = ?, proxy_host = ?, proxy_port = ?, proxy_user = ?, user_agent = ?, note = ?,
-            expected_ip = ?, vpn_location = ?, active = ?
+            expected_ip = ?, vpn_location = ?, skin = ?, active = ?
       WHERE id = ?`,
     [
       input.name,
@@ -142,6 +151,7 @@ export async function updateProfile(id: number, oldName: string, input: ProfileI
       input.note,
       input.expectedIp,
       input.vpnLocation,
+      input.skin || DEFAULT_SKIN,
       input.active ? 1 : 0,
       id,
     ],
@@ -215,7 +225,8 @@ export async function runnerBundle(onlyProfile?: string): Promise<RunnerProfile[
     userAgent: p.user_agent,
     expectedIp: p.expected_ip,
     vpnLocation: p.vpn_location,
-      accounts: byProfile.get(p.name) ?? [],
+    skin: p.skin,
+    accounts: byProfile.get(p.name) ?? [],
   }));
 }
 
@@ -319,4 +330,16 @@ export async function nextUserAgent(): Promise<string> {
     "SELECT user_agent FROM blog_profiles WHERE user_agent <> ''",
   );
   return pickUserAgent(rows.map((row) => row.user_agent));
+}
+
+/**
+ * 새 프로필에 넣을 **양식 번호**를 고른다 — 가장 적게 쓰인 것.
+ *
+ * 블로그마다 양식이 달라야 열다섯 개가 다 똑같아 보이지 않는다.
+ * ⚠️ 한 번 넣은 뒤로는 **DB 에 적힌 걸 쓴다.** 돌릴 때마다 다시 계산하면
+ *    프로필 하나를 지웠을 때 뒤에 있는 블로그들 양식이 전부 밀린다.
+ */
+export async function nextSkin(): Promise<number> {
+  const rows = await query<RowDataPacket & { skin: number }>('SELECT skin FROM blog_profiles');
+  return pickSkin(rows.map((row) => row.skin));
 }
