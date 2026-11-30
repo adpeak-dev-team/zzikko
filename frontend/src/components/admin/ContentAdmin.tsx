@@ -352,10 +352,21 @@ function NewsForm({ draft, onDone }: { draft: NewsArticle; onDone: () => void })
   );
 }
 
+/** 기사 목록에서 거르는 기준 */
+type NewsFilter = '전체' | '미발행' | '발행';
+const NEWS_FILTERS: NewsFilter[] = ['전체', '미발행', '발행'];
+
 export function NewsAdmin({ articles }: { articles: NewsArticle[] }) {
   const router = useRouter();
   const [editing, setEditing] = useState<NewsArticle | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 밀린 걸 발행할 때 발행한 것까지 섞여 있으면 어디까지 했는지 안 보인다.
+  // 기사는 전부 받아 둔 상태라 서버에 다시 묻지 않고 여기서 거른다
+  const [filter, setFilter] = useState<NewsFilter>('전체');
+
+  const count = (name: NewsFilter) =>
+    name === '전체' ? articles.length : articles.filter((a) => a.published === (name === '발행')).length;
+  const shown = filter === '전체' ? articles : articles.filter((a) => a.published === (filter === '발행'));
 
   const done = () => {
     setEditing(null);
@@ -374,14 +385,28 @@ export function NewsAdmin({ articles }: { articles: NewsArticle[] }) {
 
   return (
     <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-      <header className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-5 py-2.5">
-        <h2 className="text-sm font-bold text-gray-700">
-          기사 <span className="font-normal text-gray-400">{articles.length}개</span>
-        </h2>
+      <header className="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-gray-50 px-5 py-2.5">
+        <h2 className="text-sm font-bold text-gray-700">기사</h2>
+        <div className="flex gap-1">
+          {NEWS_FILTERS.map((name) => (
+            <button
+              key={name}
+              type="button"
+              onClick={() => setFilter(name)}
+              aria-pressed={filter === name}
+              className={cn(
+                'rounded-md px-2 py-0.5 text-xs',
+                filter === name ? 'bg-gray-900 font-semibold text-white' : 'text-gray-500 hover:bg-gray-200',
+              )}
+            >
+              {name} {count(name)}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           onClick={() => setEditing(emptyNews())}
-          className="flex items-center gap-1 rounded-lg bg-zz-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-zz-700"
+          className="ml-auto flex items-center gap-1 rounded-lg bg-zz-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-zz-700"
         >
           <Plus size={14} /> 새 기사
         </button>
@@ -390,8 +415,14 @@ export function NewsAdmin({ articles }: { articles: NewsArticle[] }) {
       {editing && !editing.id && <NewsForm draft={editing} onDone={done} />}
       {error && <p className="border-b border-gray-100 bg-red-50 px-5 py-2 text-xs text-red-600">{error}</p>}
 
+      {shown.length === 0 && (
+        <p className="px-5 py-10 text-center text-sm text-gray-400">
+          {filter === '미발행' ? '미발행 기사가 없습니다. 다 내보냈습니다.' : '해당하는 기사가 없습니다.'}
+        </p>
+      )}
+
       <ul>
-        {articles.map((article) => (
+        {shown.map((article) => (
           <li key={article.id} className="border-b border-gray-100 last:border-0">
             <div className="flex items-center gap-3 px-5 py-3">
               <Thumb tone={article.thumb} src={article.thumbUrl} className="h-10 w-14 shrink-0 rounded" />
