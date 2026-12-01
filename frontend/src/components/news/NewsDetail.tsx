@@ -25,8 +25,26 @@ export function NewsDetail({ article, others }: { article: NewsArticle; others: 
           {!article.published && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">미발행</span>}
         </p>
 
-        {/* 첫 장이 대표 사진 — 없으면 그라디언트 색이 대신 들어간다 */}
-        <Thumb tone={article.thumb} src={article.images[0]?.url} alt={article.title} className="mt-6 h-64 rounded-2xl" />
+        {/* 첫 장이 대표 사진 — 없으면 그라디언트 색이 대신 들어간다.
+            ⚠️ 사진이 있으면 `Thumb` 을 쓰지 않는다. 그건 높이가 고정된 상자에
+            `object-cover` 라, 제품 사진의 절반쯤을 잘라낸다(실측 41~70%).
+            목록 카드는 크기를 맞춰야 하니 그게 맞지만, 기사 안에서는 사진 자체가
+            내용이다.
+
+            `max-w-full` 과 `max-h` 만 걸어 **상자를 사진에 맞춘다** — 줄이기만 하고
+            늘리지 않으니 원본보다 커져서 뭉개지는 일도 없고, 세로로 긴 사진이
+            화면을 다 먹지도 않는다. 폭을 고정(`w-full`)하면 작은 사진이 억지로
+            늘어나고 좌우에 빈 띠가 생긴다. */}
+        {article.images[0]?.url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={article.images[0].url}
+            alt={article.title}
+            className="mx-auto mt-6 block max-h-[70vh] max-w-full rounded-2xl"
+          />
+        ) : (
+          <Thumb tone={article.thumb} alt={article.title} className="mt-6 h-64 rounded-2xl" />
+        )}
 
         <div className="mt-8 whitespace-pre-line text-[17px] leading-[1.9] text-gray-800">{article.body}</div>
 
@@ -36,7 +54,12 @@ export function NewsDetail({ article, others }: { article: NewsArticle; others: 
             {article.images.slice(1).map((image) => (
               <figure key={image.url}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={image.url} alt={image.caption || article.title} loading="lazy" className="w-full rounded-2xl" />
+                <img
+                  src={image.url}
+                  alt={image.caption || article.title}
+                  loading="lazy"
+                  className="mx-auto block max-h-[70vh] max-w-full rounded-2xl"
+                />
                 {image.caption && <figcaption className="mt-2 text-center text-sm text-gray-500">{image.caption}</figcaption>}
               </figure>
             ))}
