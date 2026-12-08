@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { execute, query, queryOne, withTransaction } from '../db/pool.js';
 import { lowestByModel } from '../lib/sise/compare.js';
+import { writeBlogDraft, type BlogWriteInput, type WriteRow } from '../lib/blog/write.js';
+import type { BlogSkin } from '../lib/blog/skins.js';
 import type { PhoneSpec, SiseRow, SiseSheet } from '../types.js';
 
 const modelName = (row: SiseRow) => [row.model, row.storage].filter(Boolean).join(' ');
@@ -14,7 +16,15 @@ export function listSources() {
   );
 }
 
-export function buildDraft(sheet: SiseSheet, specs: PhoneSpec[] = []) {
+/**
+ * 대표로 내세울 기종 하나와 그 조건들을 고른다.
+ *
+ * 조건이 둘 이상 있는 기종을 먼저 찾는다 — 비교표가 한 줄이면 견줄 것이 없다.
+ *
+ * ⚠️ 표를 그리는 쪽(`buildDraft`)과 모델에게 자료를 넘기는 쪽(`writeDraft`)이
+ *    **같은 기종**을 가리켜야 한다. 그래서 고르는 규칙은 여기 한 곳에만 둔다.
+ */
+function pickFeatured(sheet: SiseSheet) {
   const prices = lowestByModel(sheet.rows);
   const conditionsByModel = new Map<string, Map<string, SiseRow>>();
   for (const row of sheet.rows) {
@@ -29,6 +39,26 @@ export function buildDraft(sheet: SiseSheet, specs: PhoneSpec[] = []) {
   const conditions = featured
     ? [...(conditionsByModel.get(modelKey(featured))?.values() ?? [])].sort((a, b) => a.price - b.price)
     : [];
+  return { prices, featured, conditions };
+}
+
+/**
+ * 기기 정보표에 넣을 사양 세 줄을 고른다. 등록된 게 없으면 빈 배열이다.
+ *
+ * ⚠️ 모델에게도 똑같은 줄을 넘긴다(`writeDraft`). 사양은 제조사 자료에 있는 것만
+ *    쓰고, 비어 있으면 모델이 사양 숫자를 지어내지 않게 프롬프트에서 막는다.
+ */
+function pickSpec(featured: SiseRow | undefined, specs: PhoneSpec[]) {
+  const spec = featured && specs.find((item) => normalizedModel(item.name) === normalizedModel(featured.model));
+  const rows = spec
+    ? ([['화면', spec.display], ['배터리', spec.battery], ['후면 카메라', spec.cameraMain], ['무게', spec.weight]] satisfies [string, string][])
+        .filter(([, value]) => value.trim()).slice(0, 3)
+    : [];
+  return { name: featured ? modelName(featured) : '후보 기종', rows };
+}
+
+export function buildDraft(sheet: SiseSheet, specs: PhoneSpec[] = []) {
+  const { prices, featured, conditions } = pickFeatured(sheet);
   const source = `찍고 시세표 · ${sheet.datedOn}`;
   const priceColumns = ['기종 / 용량', '통신사', '가입 유형', '요금제', '할부원금'];
   const priceRows = prices.map((row) => [
@@ -50,12 +80,7 @@ export function buildDraft(sheet: SiseSheet, specs: PhoneSpec[] = []) {
     : first
       ? `${modelName(first)}는 이 시세표에 ${conditionLabel(first)} 조건이 있어요. 아래 표에서 적용 요금제를 확인하고, 다른 통신사나 가입 유형이 필요하면 매장에 같은 기종으로 문의해보세요.`
       : '';
-  const spec = featured && specs.find((item) => normalizedModel(item.name) === normalizedModel(featured.model));
-  const specRows = spec
-    ? ([['화면', spec.display], ['배터리', spec.battery], ['후면 카메라', spec.cameraMain], ['무게', spec.weight]] satisfies [string, string][])
-        .filter(([, value]) => value.trim()).slice(0, 3)
-    : [];
-  const deviceName = featured ? modelName(featured) : '후보 기종';
+  const { name: deviceName, rows: specRows } = pickSpec(featured, specs);
   const device = {
     text: specRows.length
       ? `${deviceName}에 대해 찍고에 등록된 기기 정보도 함께 정리했어요. ${specRows.map(([label, value]) => `${label}은 ${value.slice(0, 55)}`).join(', ')}예요. 화면과 무게는 매일 들고 다닐 때 체감이 크고, 사진이나 영상을 많이 남긴다면 같은 기종이라도 저장 용량까지 확인해보세요.`
@@ -98,6 +123,66 @@ export function buildDraft(sheet: SiseSheet, specs: PhoneSpec[] = []) {
 }
 
 type Payload = ReturnType<typeof buildDraft>;
+
+const toWriteRow = (row: SiseRow): WriteRow => ({
+  model: row.model, storage: row.storage, carrier: row.carrier,
+  joinType: row.joinType, plan: row.plan, price: row.price,
+});
+
+/**
+ * 같은 시세표로 **블로그마다 다른 원고**를 만든다.
+ *
+ * 표는 `buildDraft` 가 그린 걸 그대로 쓰고 **문단만** 그 블로그 양식으로 새로 쓴다
+ * (말투·금액 표기·표를 섞는 차례). 한 지역 시세로 블로그 열다섯 개에 글을 올리는데
+ * 문장이 같으면 네이버가 유사문서로 보고 전부 뒤로 민다 — 그림만 갈라 놔도 소용이 없다.
+ *
+ * ⚠️ **돈이 드는 길이다**(건당 4원쯤, Haiku). 어드민에서 초안을 볼 때 한 번만 부른다.
+ *    대기열에 넣을 때(`POST /admin/blog/drafts`)는 사람이 고친 문장을 쓰므로 다시 부르지 않는다.
+ *
+ * ⚠️ 모델이 한 문단을 빼먹어도 초안이 비지 않게, 빈 자리는 틀 문장으로 메운다.
+ *    빈 문단이 작성 대기열까지 가면 블로그에 그대로 올라간다.
+ */
+export async function writeDraft(
+  sheet: SiseSheet,
+  specs: PhoneSpec[],
+  skin: BlogSkin,
+  report: BlogWriteInput['report'],
+) {
+  const base = buildDraft(sheet, specs);
+  const { prices, featured, conditions } = pickFeatured(sheet);
+  const written = await writeBlogDraft({
+    region: sheet.region,
+    datedOn: sheet.datedOn,
+    skin,
+    lowest: prices.map(toWriteRow),
+    // 조건이 하나뿐이면 비교표가 한 줄이라 견줄 것이 없다
+    featured:
+      featured && conditions.length > 1
+        ? { name: modelName(featured), conditions: conditions.map(toWriteRow) }
+        : null,
+    device: pickSpec(featured, specs),
+    note: sheet.note,
+    morePrices: base.morePrices.length,
+    report,
+  });
+  return {
+    ...base,
+    title: written.title,
+    intro: written.intro || base.intro,
+    middle: written.comparison || base.middle,
+    outro: written.outro || base.outro,
+    morePrices: base.morePrices.map((item, index) => ({
+      ...item,
+      text: written.priceNotes[index] || item.text,
+    })),
+    details: base.details.map((item, index) => ({
+      ...item,
+      text: [written.device, written.checklist][index] || item.text,
+    })),
+    usage: written.usage,
+    model: written.model,
+  };
+}
 
 export async function enqueue(profileId: number, sheetId: number, draft: Payload) {
   const result = await execute(

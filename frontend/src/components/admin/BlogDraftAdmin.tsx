@@ -18,6 +18,10 @@ interface Draft {
   morePrices: Section[];
   details: Section[];
   links: SourceLink[];
+  /** 이 원고를 써 줄 발로그의 양식 번호. 0 이면 양식 없이 만든 것 */
+  skin: number;
+  /** 모델이 써준 문장인가 — false 면 틀 문장이다 */
+  written: boolean;
 }
 interface QueueItem { id: number; profile: string | null; title: string; status: keyof typeof STATUS; createdAt: string }
 interface QueuePage { items: QueueItem[]; total: number; size: number; page: number }
@@ -125,17 +129,24 @@ export function BlogDraftAdmin({ profiles, sources, queue }: {
           </select>
         </label>
         <label className="text-sm">대상 블로그
-          <select className={field} value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+          <select className={field} value={profileId} onChange={(e) => { setProfileId(e.target.value); setDraft(null); }}>
             <option value="">프로필 선택</option>
             {profiles.filter((p) => p.active && !p.pendingDelete).map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
         </label>
-        <button type="button" className={button} disabled={!sheetId || busy} onClick={() => void request(async () => {
-          setDraft(await apiFetch<Draft>(`${BASE}/draft-sources/${sheetId}`));
+        <button type="button" className={button} disabled={!sheetId || !profileId || busy} onClick={() => void request(async () => {
+          setDraft(await apiFetch<Draft>(`${BASE}/draft-sources/${sheetId}?profileId=${profileId}`));
         })}>초안 만들기</button>
       </fieldset>
+      {draft && (
+        <p className="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-600">
+          {draft.written
+            ? `양식 ${draft.skin} 에 맞춰 이 블로그용으로 쓴 문장입니다. 블로그마다 말투와 금액 표기가 다릅니다 — 그대로 올리기 전에 한 번 읽어주세요.`
+            : '틀 문장입니다. ANTHROPIC_API_KEY 가 없어 모델을 부르지 못했습니다 — 이대로 여러 블로그에 넣으면 글이 전부 같아집니다.'}
+        </p>
+      )}
       {draft && (
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void request(() => enqueue(draft)); }}>
           <fieldset disabled={busy} className="space-y-3">

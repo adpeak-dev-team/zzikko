@@ -2,10 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { badRequest, HttpError, notFound, parse } from '../lib/http.js';
 import { requireAdmin } from '../lib/auth.js';
-import { BLOG_SKINS } from '../lib/blog/skins.js';
+import { BLOG_SKINS, skinByNo } from '../lib/blog/skins.js';
 import * as profiles from '../repositories/blogProfiles.js';
 import * as drafts from '../repositories/blogDrafts.js';
-import { getSheet } from '../repositories/sise.js';
+import { findReportBySlug, getSheet } from '../repositories/sise.js';
+import { regionSlug } from '../lib/sise/write.js';
+import { aiReady, logUsage } from '../lib/anthropic.js';
 import { listSpecs } from '../repositories/content.js';
 
 /**
@@ -70,7 +72,47 @@ export default async function blogRoutes(app: FastifyInstance) {
   };
 
   app.get('/admin/blog/draft-sources', async () => ({ items: await drafts.listSources() }));
-  app.get('/admin/blog/draft-sources/:id', async (request) => draftSource(parse(idParam, request.params).id));
+  /**
+   * 초안 보기 — **표는 코드가, 문단은 그 블로그 양식으로 모델이** 쓴다.
+   *
+   * ⚠️ **모델을 부르는 길이라 돈이 든다**(건당 4원쯤, Haiku). 화면에서 '초안 만들기' 를
+   *    누를 때만 불린다. 대기열에 넣을 때(`POST /admin/blog/drafts`)는 사람이 고친
+   *    문장을 쓰므로 `draftSource`(틀 문장)만 쓰고 모델을 다시 부르지 않는다.
+   * ⚠️ 프로필을 안 고르거나 `ANTHROPIC_API_KEY` 가 없으면 **틀 문장으로** 돌려준다 —
+   *    이 기능만 못 쓰고 화면은 그대로 뜬다.
+   */
+  app.get('/admin/blog/draft-sources/:id', async (request) => {
+    const { id } = parse(idParam, request.params);
+    const { profileId } = parse(
+      z.object({ profileId: z.coerce.number().int().positive().optional() }),
+      request.query,
+    );
+
+    const sheet = await getSheet(id);
+    if (!sheet) throw notFound('시세표');
+    if (!sheet.rows.length) throw badRequest('가격이 등록된 시세표를 선택해주세요.');
+    const specs = await listSpecs();
+
+    const profile = profileId ? await profiles.findProfile(profileId) : null;
+    if (profileId && !profile) throw notFound('블로그 프로필');
+    if (!profile || !aiReady()) {
+      return { ...drafts.buildDraft(sheet, specs), skin: profile?.skin ?? 0, written: false };
+    }
+
+    const skin = skinByNo(profile.skin);
+    // 찍고에 이미 올린 그 지역 시세 글을 **재료로** 넘긴다(문장은 새로 쓰게 한다).
+    // 시세 글은 지역당 하나라, 밀린 시세표로 뒤늦게 쓸 때는 이미 갈아끼워져 있어
+    // 이 자료가 없을 수 있다 — 그래도 시세표만으로 원고는 나온다.
+    const report = await findReportBySlug(regionSlug(sheet.region));
+    const { usage, model, ...draft } = await drafts.writeDraft(
+      sheet,
+      specs,
+      skin,
+      report?.sections ?? null,
+    );
+    logUsage(app, `블로그 원고 · 양식 ${skin.no}`, model, usage);
+    return { ...draft, skin: skin.no, written: true };
+  });
   app.get('/admin/blog/drafts', async (request) => {
     const { page } = parse(z.object({ page: z.coerce.number().int().positive().default(1) }), request.query);
     return drafts.listDrafts(page);

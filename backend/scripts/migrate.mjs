@@ -435,6 +435,29 @@ const steps = [
   KEY ix_blog_drafts_queue (profile_id, status, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`],
   },
+  {
+    // ⚠️ **시세 글 주소엔 날짜를 넣지 않는다 — 지역당 글은 하나다**(`/sise/suwon`).
+    // 라우트는 `regionSlug(region)` 로 찾아 갈아끼우는데(`routes/sise.ts`), 그 전에 저장된 글은
+    // `suwon-2026-11-20` 처럼 날짜가 붙어 있다. 이름이 달라 못 찾으므로 같은 지역을
+    // 다시 올리면 **갈아끼우지 않고 글을 하나 더 만들어** "수원 휴대폰 성지" 하나를 두고
+    // 우리 페이지끼리 경쟁하게 된다.
+    name: '시세 글 주소에서 날짜 떼기 (지역당 글은 하나)',
+    check: async (c) => (await datedReportSlugs(c)).length === 0,
+    run: async (c) => {
+      for (const row of await datedReportSlugs(c)) {
+        const plain = row.slug.replace(/-\d{4}-\d{2}-\d{2}$/, '');
+        // slug 가 UNIQUE 라 이미 있는 이름으로는 바꿀 수 없다. 둘 중 어느 글을 남길지는
+        // 사람이 정할 일이므로 건너뛰고 알린다 — 안 고치면 다음 migrate 에서 또 뜬다.
+        const [taken] = await c.query('SELECT id FROM sise_reports WHERE slug = ? AND id <> ?', [plain, row.id]);
+        if (taken.length > 0) {
+          console.log(`    건너뜀: ${row.slug}(#${row.id}) → ${plain} 은 #${taken[0].id} 글이 이미 쓰고 있습니다. 같은 지역 글이 둘이니 어느 쪽을 남길지 정해 #${row.id} 을 지우십시오`);
+          continue;
+        }
+        await c.query('UPDATE sise_reports SET slug = ? WHERE id = ?', [plain, row.id]);
+        console.log(`    ${row.slug} → ${plain}`);
+      }
+    },
+  },
 ];
 
 /** 공개 주소 앞머리. 없으면 바꿀 것도 없다. */
@@ -465,6 +488,19 @@ async function countAbsoluteImageUrls(conn) {
     total += Number(rows[0].n);
   }
   return total;
+}
+
+/** 날짜가 붙은 시세 글 주소(`suwon-2026-11-20`). "지역당 하나" 이전에 저장된 것들이다. */
+async function datedReportSlugs(conn) {
+  if (!(await hasTable(conn, 'sise_reports'))) return [];
+  // 한 지역에 날짜만 다른 글이 여러 개 쌓여 있을 수 있다. 그럴 땐 **제일 최신 글이**
+  // 깨끗한 주소를 가져가야 하므로 나중에 저장된 것부터 줄을 세운다.
+  const [rows] = await conn.query(
+    `SELECT id, slug FROM sise_reports
+       WHERE slug REGEXP '-[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+       ORDER BY id DESC`,
+  );
+  return rows;
 }
 
 async function hasColumn(conn, table, column) {
