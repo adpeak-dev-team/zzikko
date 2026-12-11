@@ -337,9 +337,20 @@
 
 ## 손에 걸리는 것들
 
-- ⚠️ **`/compare/[slug]` 가 정적으로 안 구워진다.** 레이아웃의 `getBoardGroups` 가 `apiGet`(쿠키)을
-  쓰기 때문이다. `next build` 에 `Dynamic server usage` 경고가 23개 나오는데 **원래 있던 것이다** —
-  새로 생겼는지 볼 때 `grep -c` 로 개수를 견주면 된다. 고치려면 레이아웃이 `apiGetPublic` 을 쓰면 된다.
+- ⚠️ **(cafe) 아래 공개 페이지는 전부 동적이다.** 레이아웃의 `Sidebar` → `getBoardGroups` 가
+  `apiGet`(쿠키)을 쓰기 때문이다. `next build` 에 `Dynamic server usage` 경고가 여러 개 나오는데
+  **원래 있던 것이다** — 새로 생겼는지 볼 때 `grep -c` 로 개수를 견주면 된다.
+  `getBoardGroups` 가 그 오류를 삼키고 빈 배열을 돌려주므로 빌드는 통과하고 경로는 동적으로 잡힌다.
+- ⚠️ **그 경로에 `generateStaticParams` 를 붙이면 운영에서 500 이 박힌다.**
+  붙이는 순간 Next 가 그 경로를 "정적" 으로 분류하고, 빌드 때 쿠키를 읽다 실패한 결과가
+  **평문 `Internal Server Error` 로 구워져 prerender 캐시에 들어간다.** 요청마다 터지는 게 아니라
+  ETag 가 붙은 채 계속 그 500 이 나간다.
+  - 실제로 `/compare/[slug]` 가 이걸로 **25개 전부 500** 이었다. `next build` 는 통과하고
+    로컬 `next start`·standalone 에서는 멀쩡해서 안 보인다.
+  - 구분법: 정상 경로는 `X-Powered-By: Next.js` 와 `Cache-Control: no-store` 가 붙고 ETag 가 없다.
+    구워진 500 은 그 반대다(ETag 있음, `X-Powered-By` 없음, `Content-Type: text/plain`).
+  - 색인은 `generateStaticParams` 없이도 된다 — `app/sitemap.ts` 가 백엔드 `/sitemap` 의
+    `compare` 목록으로 같은 주소를 전부 내보낸다.
 - `next build` 를 돌리면 `frontend/next-env.d.ts` 가 빌드용으로 바뀐다. **커밋하지 말고 되돌린다**
   (`next dev` 가 다시 개발용으로 쓴다).
 - **prettier 설정이 없다.** `npx prettier` 를 돌리면 기본 설정으로 파일 전체가 바뀐다 — 돌리지 말 것.
@@ -547,6 +558,12 @@
   "무엇이 중요한지" 를 말해주지 않는데, 리포트는 이미 그 판단을 해놨고 숫자도 사람이 확인한 뒤 발행된 것이다.
 - ⚠️ **문장을 그대로 가져오면 안 된다.** 그 글은 이미 zzikko.co.kr 에 공개돼 있어서, 옮겨 쓰면
   **우리 사이트와 유사문서**가 된다. 프롬프트에 "사실만 쓰고 문장은 새로 써라" 고 박아 두었다.
+- ⚠️ **시세표 기종명과 사양 이름은 그대로 맞춰보면 안 맞는다.** 시세표는 매장 약칭(`S26`·`폴드8`·
+  `아이폰17프맥`)이고 사양은 정식 이름(`갤럭시 S26`·`갤럭시 Z 폴드8`·`아이폰 17 Pro Max`)이다.
+  글자만 털어 비교하던 동안 **18개 중 5개만 연결됐고**, 그래서 기종 문단이 사양을 못 썼다.
+  `repositories/blogDrafts.ts` 의 `normalizedModel` 이 브랜드 접두어를 떼고 약칭(`프맥`→`promax`,
+  `듀오`→`duo`)을 펴서 맞춘다 — 지금 18/18 이다.
+  **사양 이름을 약칭으로 바꾸지 말 것** — 그 이름은 비교 게시판과 기종 페이지에 그대로 노출된다.
 - ⚠️ **리포트는 지역당 하나라서 없을 수 있다.** 시세표(`sise_sheets`)는 올릴 때마다 쌓이지만
   리포트는 갈아끼워지므로, 밀린 시세표로 뒤늦게 원고를 쓰면 그 날짜의 리포트가 이미 없다.
   그래도 시세표만으로 원고는 나온다 — 없으면 `null` 을 넘긴다.

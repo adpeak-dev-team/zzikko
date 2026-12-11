@@ -18,7 +18,11 @@ import { badRequest } from '../http.js';
 const ArticleSchema = z.object({
   title: z
     .string()
-    .describe('한국어 제목. 40자 안쪽. 기종 이름과 핵심 사실을 앞에 둔다. 낚시성 표현은 쓰지 않는다.'),
+    .describe(
+      '한국어 제목. 40자 안쪽. 기종 이름과 핵심 사실을 앞에 둔다. 낚시성 표현은 쓰지 않는다. ' +
+        '분류 이름을 제목에 넣지 마라 — "[출시·가격] …" 이나 "신제품 갤럭시 …" 처럼 적으면 ' +
+        '화면에서 분류 칩과 겹쳐 두 번 나온다. 제목은 사실만 적는다.',
+    ),
   summary: z.string().describe('두 문장 요약. 검색 결과에 뜬다. 140자 안쪽.'),
   body: z
     .string()

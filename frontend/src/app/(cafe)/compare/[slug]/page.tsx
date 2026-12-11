@@ -42,20 +42,21 @@ function normalize(slug: string): string {
 /**
  * 쿠키를 읽지 않는다.
  *
- * 이 페이지는 로그인과 무관한 공개 페이지다. cookies() 를 부르면 정적 생성이 막히고,
- * generateStaticParams 로 미리 뽑아 둔 주소에서는 아예 못 읽어 404 가 된다.
+ * 이 페이지는 로그인과 무관한 공개 페이지다. cookies() 를 부르면 정적 생성이 막히고
+ * 응답이 캐시되지 않아, 크롤러가 두드릴 때마다 DB 를 긁게 된다.
  */
 const get = (slug: string) => apiGetPublic<ComparePair>(`/compare/${encodeURIComponent(normalize(slug))}`);
 
-/**
- * 색인할 주소를 미리 알려 준다.
+/*
+ * ⚠️ **`generateStaticParams` 를 다시 넣지 말 것.** 넣으면 이 경로가 "정적" 으로 분류되고,
+ *    그 상태로 빌드하면 레이아웃(Header·Sidebar)이 쿠키를 읽다가 실패해 **"Internal Server
+ *    Error" 라는 평문 500 이 구워져 캐시에 박힌다.** 요청마다 터지는 게 아니라 ETag 가 붙은
+ *    채로 계속 그 500 이 나가서, 로컬(`next start`·standalone)에서는 멀쩡하고 운영에서만
+ *    비교 페이지 전부가 죽는다 — 실측으로 25개가 전부 그랬다.
  *
- * 여기는 요청 없이 빌드 때 돌기 때문에 쿠키를 읽는 apiGet 을 쓰면 터진다.
+ *    색인은 이것 없이도 된다. `app/sitemap.ts` 가 백엔드 `/sitemap` 의 `compare` 목록으로
+ *    같은 주소를 전부 내보낸다. 구조를 `/sise/[slug]`(정상 동작)와 같게 맞춰 둔 것이다.
  */
-export async function generateStaticParams() {
-  const data = await apiGetPublic<{ items: { slug: string }[] }>('/compare');
-  return (data?.items ?? []).map((item) => ({ slug: item.slug }));
-}
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;

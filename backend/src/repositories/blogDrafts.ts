@@ -20,7 +20,32 @@ const priceLabel = (price: number, skin?: BlogSkin) => {
   const text = skin ? money(skin, Math.abs(price)) : `${Math.abs(price)}만 원`;
   return price < 0 ? `페이백 ${text}` : text;
 };
-const normalizedModel = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/**
+ * 시세표가 적은 기종명과, 등록된 사양 이름을 맞춰보기 위한 정규화.
+ *
+ * 시세표는 매장이 쓰는 약칭(`S26` · `폴드8` · `아이폰17프맥`)이고 사양은 사람이 읽는
+ * 정식 이름(`갤럭시 S26` · `갤럭시 Z 폴드8` · `아이폰 17 Pro Max`)이다. 글자만 털어서
+ * 맞춰보면 **갤럭시가 하나도 안 맞는다** — 실측으로 18개 중 5개만 연결됐고, 그래서
+ * 기종 문단이 사양을 못 쓴 채 "자료에 등록된 사양이 없어서" 라고 쓴 글이 나왔다.
+ *
+ * ⚠️ **사양 이름을 시세표 약칭으로 바꾸는 건 답이 아니다.** 그 이름은 비교 게시판과
+ *    기종 페이지에 그대로 노출된다 — `아이폰17프맥` 이라고 적힌 페이지를 내보낼 수 없다.
+ *    맞추는 일은 여기서만 한다.
+ */
+const MODEL_WORDS: [RegExp, string][] = [
+  // 맥스를 먼저 바꾼다. `프로` 를 먼저 바꾸면 `프맥` 이 `pro맥` 으로 남는다
+  [/프로맥스|프로맥|프맥/g, 'promax'],
+  [/프로/g, 'pro'],
+  [/듀오/g, 'duo'],
+  [/에어/g, 'air'],
+];
+
+const normalizedModel = (value: string) => {
+  let text = value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  for (const [pattern, word] of MODEL_WORDS) text = text.replace(pattern, word);
+  // 브랜드 이름은 시세표엔 안 적고 사양 이름에만 붙는다 (`갤럭시 Z 폴드8` → `폴드8`)
+  return text.replace(/^(갤럭시z|갤럭시|삼성|samsung|galaxy)/, '');
+};
 
 export function listSources() {
   return query<{ id: number; region: string; datedOn: string }>(
