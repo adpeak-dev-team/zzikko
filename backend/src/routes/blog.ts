@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { badRequest, HttpError, notFound, parse } from '../lib/http.js';
 import { requireAdmin } from '../lib/auth.js';
-import { BLOG_SKINS, skinByNo } from '../lib/blog/skins.js';
+import { BLOG_SKINS, skinByNo, type BlogSkin } from '../lib/blog/skins.js';
 import * as profiles from '../repositories/blogProfiles.js';
 import * as drafts from '../repositories/blogDrafts.js';
 import { findReportBySlug, getSheet } from '../repositories/sise.js';
@@ -64,11 +64,17 @@ const updateSchema = needsPort(z.object({ ...profileBase, proxyPass: z.string().
 export default async function blogRoutes(app: FastifyInstance) {
   app.addHook('preHandler', requireAdmin);
 
-  const draftSource = async (id: number) => {
+  /**
+   * 표를 다시 그린다 — 대기열에 넣을 때 쓴다. 문단은 사람이 고친 걸 쓰므로 모델을 안 부른다.
+   *
+   * ⚠️ **양식을 꼭 넘겨야 한다.** 표 금액이 양식을 따르기 때문에, 빠뜨리면 사람이 읽은
+   *    초안은 "250,000원" 인데 대기열에 들어가는 표는 "25만 원" 이 된다.
+   */
+  const draftSource = async (id: number, skin?: BlogSkin) => {
     const sheet = await getSheet(id);
     if (!sheet) throw notFound('시세표');
     if (!sheet.rows.length) throw badRequest('가격이 등록된 시세표를 선택해주세요.');
-    return drafts.buildDraft(sheet, await listSpecs());
+    return drafts.buildDraft(sheet, await listSpecs(), skin);
   };
 
   app.get('/admin/blog/draft-sources', async () => ({ items: await drafts.listSources() }));
@@ -96,7 +102,9 @@ export default async function blogRoutes(app: FastifyInstance) {
     const profile = profileId ? await profiles.findProfile(profileId) : null;
     if (profileId && !profile) throw notFound('블로그 프로필');
     if (!profile || !aiReady()) {
-      return { ...drafts.buildDraft(sheet, specs), skin: profile?.skin ?? 0, written: false };
+      // 양식이 있으면 표 금액은 양식을 따른다 — 문단만 틀 문장이다
+      const skin = profile ? skinByNo(profile.skin) : undefined;
+      return { ...drafts.buildDraft(sheet, specs, skin), skin: profile?.skin ?? 0, written: false };
     }
 
     const skin = skinByNo(profile.skin);
@@ -141,7 +149,9 @@ export default async function blogRoutes(app: FastifyInstance) {
         }, '아이디나 비밀번호가 포함된 링크는 사용할 수 없습니다.'),
       })).max(10).default([]),
     }), request.body);
-    const source = await draftSource(sheetId);
+    const profile = await profiles.findProfile(profileId);
+    if (!profile) throw notFound('블로그 프로필');
+    const source = await draftSource(sheetId, skinByNo(profile.skin));
     if (morePriceTexts && morePriceTexts.length !== source.morePrices.length) {
       throw badRequest('시세표가 변경됐습니다. 초안을 다시 만들어주세요.');
     }

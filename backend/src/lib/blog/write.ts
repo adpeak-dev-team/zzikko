@@ -43,8 +43,14 @@ export interface BlogWriteInput {
   device: { name: string; rows: [string, string][] };
   /** 시세표에 적힌 조건 (부가서비스·요금제 등) */
   note: string;
-  /** 이어지는 시세표가 몇 장인지 — 그만큼 문단이 더 필요하다 */
-  morePrices: number;
+  /**
+   * 가격표 한 장에 든 기종 이름들 — **장수와 순서까지 그대로.**
+   * `[0]` 은 intro 뒤에 오는 첫 표고, 그 다음부터가 `priceNotes` 가 소개하는 표다.
+   *
+   * ⚠️ 장수만 넘기면 모델이 어느 기종이 어느 표에 있는지 몰라서 **엉뚱한 표를
+   *    가리킨다.** 실제로 첫 표에 있는 기종을 "두 번째 표" 라고 쓴 글이 나왔다.
+   */
+  priceTables: string[][];
   /**
    * 찍고에 이미 올린 그 지역 시세 리포트. **재료**다.
    * 없으면 null — 밀린 시세표로 뒤늦게 쓸 때는 리포트가 이미 갈아끼워져 있다.
@@ -61,7 +67,7 @@ const DraftSchema = z.object({
   intro: paragraph.describe('첫 문단. 어느 지역 어느 날 시세인지, 무엇을 정리했는지. 3~5문장.'),
   priceNotes: z
     .array(paragraph)
-    .describe('이어지는 시세표마다 하나씩 붙는 문단. 그 표에 어떤 기종이 모여 있는지. 각 2~4문장.'),
+    .describe('이어지는 시세표마다 하나씩, 그 표 **바로 앞**에 붙는 문단. 바로 뒤에 올 표에 어떤 기종이 모여 있는지. 각 2~4문장.'),
   comparison: paragraph.describe(
     '대표 기종 하나를 조건별로 견주는 문단. 통신사·가입유형에 따라 얼마나 차이 나는지. 3~5문장.',
   ),
@@ -103,7 +109,7 @@ export async function writeBlogDraft(
     title: parsed.title.trim().slice(0, 200) || defaultTitle(input),
     intro: parsed.intro.trim(),
     // 표 수와 문단 수가 어긋나면 화면이 깨진다. 모자라면 비워서라도 길이를 맞춘다
-    priceNotes: Array.from({ length: input.morePrices }, (_, i) => (parsed.priceNotes[i] ?? '').trim()),
+    priceNotes: Array.from({ length: Math.max(0, input.priceTables.length - 1) }, (_, i) => (parsed.priceNotes[i] ?? '').trim()),
     comparison: parsed.comparison.trim(),
     device: parsed.device.trim(),
     checklist: parsed.checklist.trim(),
@@ -129,7 +135,7 @@ const TONE: Record<BlogSkin['tone'], string> = {
 const name = (row: WriteRow) => [row.model, row.storage].filter(Boolean).join(' ');
 
 function buildPrompt(input: BlogWriteInput): string {
-  const { region, datedOn, skin, lowest, featured, device, note, morePrices, report } = input;
+  const { region, datedOn, skin, lowest, featured, device, note, priceTables, report } = input;
   const won = (value: number) => (value < 0 ? `페이백 ${money(skin, -value)}` : money(skin, value));
   const lines: string[] = [];
 
@@ -140,7 +146,6 @@ function buildPrompt(input: BlogWriteInput): string {
     '# 이 블로그의 글버릇',
     `- 말투: ${TONE[skin.tone]}`,
     `- 금액: ${won(25)} · ${won(-12)} 처럼 적는다. 이 표기에서 벗어나지 마라.`,
-    `- 글과 표를 섞는 차례: ${skin.order}`,
     '',
     '# 반드시 지킬 것',
     '1. **숫자는 아래 자료에 있는 것만 쓴다.** 없는 가격·사양·날짜를 지어내지 마라.',
@@ -150,6 +155,28 @@ function buildPrompt(input: BlogWriteInput): string {
     '5. 일반 매장이 얼마라는 숫자를 쓰지 마라. 비교할 자료가 없다.',
     '6. "제가 조사한 바로는", "원문에 따르면" 같은 말을 쓰지 마라.',
     '7. 할인 조건(요금제·부가서비스·유지 기간)을 빼놓고 가격만 말하지 마라.',
+    '8. **우리 쪽 사정을 글에 쓰지 마라.** 무엇이 등록돼 있고 없는지, 표가 몇 장인지, 자료를',
+    '   어디서 받았는지는 읽는 사람이 알 수도 없고 알 필요도 없다. 모르는 건 그냥 빼고 쓴다.',
+  );
+
+  // 모델이 "두 번째 표" 라고 쓰면 그 말이 맞는지는 **배치가 결정한다.** 장수만 알려 주면
+  // 첫 표에 있는 기종을 두 번째 표라고 쓴다(실제로 그런 글이 나왔다). 그래서 어느 표에
+  // 무엇이 들었는지 다 적어 주고, 번호로 가리키는 것 자체를 막는다.
+  lines.push('', '# 표가 놓이는 자리', `가격표는 모두 ${priceTables.length}장이고, 글과 번갈아 놓인다.`);
+  priceTables.forEach((models, index) => {
+    if (index === 0) {
+      lines.push(`- intro 문단 → 표 1 (${models.length}개: ${models.join(', ')})`);
+      return;
+    }
+    lines.push(`- priceNotes 중 ${index}번째 문단 → 표 ${index + 1} (${models.length}개: ${models.join(', ')})`);
+  });
+  lines.push(
+    '',
+    '⚠️ **표를 번호로 가리키지 마라.** "첫 번째 표" · "두 번째 표" 같은 말을 쓰지 마라.',
+    '   문단은 자기 바로 뒤에 올 표만 "아래 표" 로 가리킨다.',
+    '⚠️ **한 문단에서는 그 문단 바로 뒤 표에 든 기종만 들어라.** 다른 표의 기종을 끌어오면',
+    '   읽는 사람이 옆에 붙은 표에서 그 기종을 못 찾는다.',
+    '⚠️ 표가 몇 장인지도 글에 쓰지 마라. 장수는 자료가 늘면 바뀐다.',
   );
 
   lines.push('', `# ${region} ${datedOn} 기종별 최저가`);
@@ -183,6 +210,8 @@ function buildPrompt(input: BlogWriteInput): string {
       '',
       '# 기기 정보',
       '등록된 사양이 없다. device 문단은 **사양 숫자를 쓰지 말고** 용량·크기·무게를 어떻게 따져 보면 되는지만 쓴다.',
+      '⚠️ **사양이 없다는 말을 글에 쓰지 마라.** "자료에 등록된 사양이 없어서" 같은 문장은',
+      '   읽는 사람에게 아무 뜻이 없다. 그냥 고를 때 볼 것만 적고 넘어가라.',
     );
   }
 
@@ -207,9 +236,9 @@ function buildPrompt(input: BlogWriteInput): string {
     '# 쓸 문단',
     '- title: 글 제목',
     '- intro: 첫 문단',
-    morePrices > 0
-      ? `- priceNotes: 이어지는 시세표 ${morePrices}장에 붙는 문단 ${morePrices}개`
-      : '- priceNotes: 빈 배열 (이어지는 표가 없다)',
+    priceTables.length > 1
+      ? `- priceNotes: 표 2~${priceTables.length} 앞에 하나씩 붙는 문단 ${priceTables.length - 1}개`
+      : '- priceNotes: 빈 배열 (표가 한 장뿐이다)',
     '- comparison: 대표 기종 조건 비교',
     '- device: 기종 고를 때 확인할 것',
     '- checklist: 매장 상담에서 물어볼 것',

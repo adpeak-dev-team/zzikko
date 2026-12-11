@@ -2,12 +2,24 @@ import { randomUUID } from 'node:crypto';
 import { execute, query, queryOne, withTransaction } from '../db/pool.js';
 import { lowestByModel } from '../lib/sise/compare.js';
 import { writeBlogDraft, type BlogWriteInput, type WriteRow } from '../lib/blog/write.js';
-import type { BlogSkin } from '../lib/blog/skins.js';
+import { money, type BlogSkin } from '../lib/blog/skins.js';
 import type { PhoneSpec, SiseRow, SiseSheet } from '../types.js';
 
 const modelName = (row: SiseRow) => [row.model, row.storage].filter(Boolean).join(' ');
 const modelKey = (row: SiseRow) => JSON.stringify([row.model, row.storage]);
-const priceLabel = (price: number) => price < 0 ? `페이백 ${-price}만 원` : `${price}만 원`;
+/**
+ * 표 칸에 찍히는 금액. **양식을 따른다.**
+ *
+ * ⚠️ 작업기는 이 글자를 **그대로 그린다**(`run_login.py` 의 `_draft_cards`). 그래서 여기가
+ *    본문과 다른 모양으로 적으면, 올라간 글에서 본문은 "250,000원" 인데 바로 아래 표는
+ *    "25만 원" 이 된다. 실제로 그렇게 나갔다.
+ *
+ * 양식이 없을 때(프로필을 안 고르고 틀만 볼 때)는 만원 단위로 적는다.
+ */
+const priceLabel = (price: number, skin?: BlogSkin) => {
+  const text = skin ? money(skin, Math.abs(price)) : `${Math.abs(price)}만 원`;
+  return price < 0 ? `페이백 ${text}` : text;
+};
 const normalizedModel = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 export function listSources() {
@@ -57,12 +69,13 @@ function pickSpec(featured: SiseRow | undefined, specs: PhoneSpec[]) {
   return { name: featured ? modelName(featured) : '후보 기종', rows };
 }
 
-export function buildDraft(sheet: SiseSheet, specs: PhoneSpec[] = []) {
+export function buildDraft(sheet: SiseSheet, specs: PhoneSpec[] = [], skin?: BlogSkin) {
   const { prices, featured, conditions } = pickFeatured(sheet);
+  const label = (price: number) => priceLabel(price, skin);
   const source = `찍고 시세표 · ${sheet.datedOn}`;
   const priceColumns = ['기종 / 용량', '통신사', '가입 유형', '요금제', '할부원금'];
   const priceRows = prices.map((row) => [
-    modelName(row), row.carrier, row.joinType, row.plan || '미기재', priceLabel(row.price),
+    modelName(row), row.carrier, row.joinType, row.plan || '미기재', label(row.price),
   ]);
   const pageSize = Math.max(8, Math.ceil(priceRows.length / 4));
   const priceCards = [];
@@ -74,9 +87,9 @@ export function buildDraft(sheet: SiseSheet, specs: PhoneSpec[] = []) {
   }
   const first = conditions[0];
   const second = conditions[1];
-  const conditionLabel = (row: SiseRow) => `${row.carrier} ${row.joinType} ${priceLabel(row.price)}`;
+  const conditionLabel = (row: SiseRow) => `${row.carrier} ${row.joinType} ${label(row.price)}`;
   const middle = first && second
-    ? `${modelName(first)}의 가격을 조건별로 비교해봤어요. ${conditionLabel(first)}와 ${conditionLabel(second)} 조건은 ${first.price === second.price ? '표기 가격이 같아요' : `${second.price - first.price}만 원 차이예요`}. 월 요금이 다르면 실제 지출 순서도 달라질 수 있어요. 두 조건의 요금제와 유지 기간을 같은 기준으로 놓고 계산해보세요.`
+    ? `${modelName(first)}의 가격을 조건별로 비교해봤어요. ${conditionLabel(first)}와 ${conditionLabel(second)} 조건은 ${first.price === second.price ? '표기 가격이 같아요' : `${label(second.price - first.price)} 차이예요`}. 월 요금이 다르면 실제 지출 순서도 달라질 수 있어요. 두 조건의 요금제와 유지 기간을 같은 기준으로 놓고 계산해보세요.`
     : first
       ? `${modelName(first)}는 이 시세표에 ${conditionLabel(first)} 조건이 있어요. 아래 표에서 적용 요금제를 확인하고, 다른 통신사나 가입 유형이 필요하면 매장에 같은 기종으로 문의해보세요.`
       : '';
@@ -115,10 +128,15 @@ export function buildDraft(sheet: SiseSheet, specs: PhoneSpec[] = []) {
       title: featured ? `${modelName(featured)} 가입 조건` : '가입 조건',
       source,
       columns: ['통신사', '가입 유형', '요금제', '할부원금'],
-      rows: conditions.map((row) => [row.carrier, row.joinType, row.plan || '미기재', priceLabel(row.price)]),
+      rows: conditions.map((row) => [row.carrier, row.joinType, row.plan || '미기재', label(row.price)]),
     },
     details: [device, checklist],
     links: [] as { title: string; url: string }[],
+    /**
+     * 가격표마다 든 기종 — 모델에게 **어느 표에 무엇이 있는지** 알려 주는 데 쓴다.
+     * 화면이나 작업기는 안 본다. 표를 나누는 규칙이 여기 하나뿐이어야 하므로 여기서 낸다.
+     */
+    priceTables: priceCards.map((card) => card.rows.map(([name]) => name ?? '')),
   };
 }
 
@@ -148,7 +166,8 @@ export async function writeDraft(
   skin: BlogSkin,
   report: BlogWriteInput['report'],
 ) {
-  const base = buildDraft(sheet, specs);
+  // ⚠️ 양식을 같이 넘긴다 — 표 금액도 본문과 같은 모양으로 적혀야 한다
+  const base = buildDraft(sheet, specs, skin);
   const { prices, featured, conditions } = pickFeatured(sheet);
   const written = await writeBlogDraft({
     region: sheet.region,
@@ -162,7 +181,7 @@ export async function writeDraft(
         : null,
     device: pickSpec(featured, specs),
     note: sheet.note,
-    morePrices: base.morePrices.length,
+    priceTables: base.priceTables,
     report,
   });
   return {
